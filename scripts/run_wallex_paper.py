@@ -1,70 +1,63 @@
-import time
+import os
 import sys
+import time
+
+# Ensure project root is in sys.path
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
 from src.adapters.paper_factory import PaperExchangeFactory
+from src.core.paper_live_runner import PaperTradingLiveRunner
 from src.strategies.sma_cross_strategy import SMACrossStrategy
 
-def run_wallex_paper_live(symbol="USDTTMN", iterations=5, sleep_sec=3):
-    print("=" * 55)
-    print("  AtriaTrade - Wallex Paper Forward Testing Runner")
-    print(f"  Target Symbol: {symbol} | Mode: 100% Simulated Execution")
-    print("=" * 55)
 
-    adapter = PaperExchangeFactory.create_adapter("wallex")
+def main(max_cycles: int = 3, interval_sec: float = 3.0):
+    print("=" * 60)
+    print("Starting Wallex Paper Forward Runner (Live Market Tick Mode)")
+    print(f"Max cycles: {max_cycles} | Interval: {interval_sec}s")
+    print("=" * 60)
+
+    adapter = PaperExchangeFactory.create_adapter("wallex", initial_balances={"TMN": 10_000_000, "USDT": 100.0})
     strategy = SMACrossStrategy(fast_period=3, slow_period=5)
+    runner = PaperTradingLiveRunner(adapter=adapter, strategy=strategy, symbol="USDTTMN")
 
-    initial_usdt = adapter.get_balance("USDT")
-    initial_tmn = adapter.get_balance("TMN")
-    print(f"[INIT] USDT Balance: {initial_usdt:.2f} | TMN Balance: {initial_tmn:,.0f}")
-
-    for i in range(1, iterations + 1):
-        print(f"\n--- Iteration {i}/{iterations} ---")
-        try:
-            ob = adapter.get_orderbook(symbol)
-            bids = ob.get("bids", [])
-            asks = ob.get("asks", [])
-
-            if not bids or not asks:
-                print("[WARN] Incomplete orderbook received.")
-                time.sleep(sleep_sec)
-                continue
-
-            best_bid = float(bids[0]["price"])
-            best_ask = float(asks[0]["price"])
-            mid_price = (best_bid + best_ask) / 2.0
-            print(f"[MARKET] Bid: {best_bid:,.0f} | Ask: {best_ask:,.0f} | Mid: {mid_price:,.0f}")
-
-            tick = {"price": mid_price, "volume": 1.0}
-            signal = strategy.on_tick(tick)
-
-            if signal:
-                action = signal.get("action") if isinstance(signal, dict) else signal
-                action_str = str(action).lower()
-                print(f"[SIGNAL DETECTED] Action: {action_str.upper()}")
-
-                if action_str in ["buy", "sell"]:
-                    trade_res = adapter.place_order(
-                        symbol=symbol,
-                        side=action_str,
-                        order_type="market",
-                        amount=1.0
-                    )
-                    print(f"[EXECUTION] Status: {trade_res.get('status')} | Filled: {trade_res.get('result', {}).get('status')}")
+    cycles = 0
+    try:
+        while cycles < max_cycles:
+            cycles += 1
+            print(f"\n--- Cycle {cycles}/{max_cycles} ---")
+            
+            orderbook = adapter.get_orderbook("USDTTMN")
+            tick = None
+            
+            if isinstance(orderbook, dict):
+                bids = orderbook.get('bids', [])
+                asks = orderbook.get('asks', [])
+                
+                # Extracting price using the key 'price' instead of index 0
+                if bids and asks:
+                    tick = {
+                        "bid": float(bids[0]['price']),
+                        "ask": float(asks[0]['price']),
+                        "last": float(bids[0]['price'])
+                    }
+            
+            if tick:
+                print(f"Market Tick: Bid={tick['bid']} | Ask={tick['ask']} | Last={tick['last']}")
+                if hasattr(strategy, "on_tick"):
+                    signal = strategy.on_tick(tick)
+                    print(f"Strategy Signal: {signal}")
             else:
-                print("[STATUS] No trading signal generated.")
+                print("Failed to fetch tick or empty orderbook structure.")
+            time.sleep(interval_sec)
+    except KeyboardInterrupt:
+        print("\nSession interrupted by user.")
+    finally:
+        print("\n" + "=" * 60)
+        print("Wallex Paper Forward Runner cycle finished successfully.")
+        print("=" * 60)
 
-            cur_usdt = adapter.get_balance("USDT")
-            cur_tmn = adapter.get_balance("TMN")
-            print(f"[BALANCES] USDT: {cur_usdt:.2f} | TMN: {cur_tmn:,.0f}")
-
-        except Exception as e:
-            print(f"[ERROR] Cycle execution failure: {e}")
-
-        if i < iterations:
-            time.sleep(sleep_sec)
-
-    print("\n" + "=" * 55)
-    print("  Paper Forward Testing Session Completed Successfully")
-    print("=" * 55)
 
 if __name__ == "__main__":
-    run_wallex_paper_live()
+    main()
