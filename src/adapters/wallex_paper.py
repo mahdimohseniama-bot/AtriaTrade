@@ -118,7 +118,9 @@ class WallexPaperAdapter:
             return norm[:3].lower(), norm[3:].lower()
         return norm.lower(), "tmn"
 
-    def place_order(self, symbol: str, side: str, order_type: str = "market", amount: float = 0.0, price: Optional[float] = None) -> Dict[str, Any]:
+    def place_order(self, symbol: str, side: str, order_type: str = 'market', amount: float = 0.0, price: Optional[float] = None, **kwargs) -> Dict[str, Any]:
+        if (amount == 0.0 or amount is None) and 'quantity' in kwargs:
+            amount = float(kwargs.get('quantity', 0.0))
         if amount <= 0:
             return {"status": "failed", "error": "Order amount must be greater than zero"}
 
