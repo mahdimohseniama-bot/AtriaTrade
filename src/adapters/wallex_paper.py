@@ -208,3 +208,31 @@ class WallexPaperAdapter:
         if order.get("status") in ("filled", "FILLED"):
             return {"status": "failed", "error": "Cannot cancel filled order"}
         return {"status": "success", "message": "Order canceled"}
+
+    def get_candles(self, symbol: str, resolution: str = "1m", limit: int = 100) -> list:
+        """Get simulated historical candles for strategy evaluation."""
+        import math, time
+        norm_sym = self.normalize_symbol(symbol)
+        price = self.market_prices.get(norm_sym, 100.0)
+        res_sec = {"1m": 60, "5m": 300, "1h": 3600}.get(resolution, 60)
+        now = int(time.time())
+        candles = []
+        for i in range(limit):
+            o = price * (1 + 0.001 * math.sin(i / 5))
+            h = o * 1.002
+            l = o * 0.998
+            c = price * (1 + 0.002 * math.sin((i + 1) / 5))
+            v = 10.0 + i
+            candles.append({
+                "timestamp": now - (limit - i) * res_sec,
+                "open": o,
+                "high": max(o, c, h),
+                "low": min(o, c, l),
+                "close": c,
+                "volume": v
+            })
+        return candles
+
+    def create_order(self, symbol: str, side: str, order_type: str, amount: float, price: float = None) -> dict:
+        """Alias for place_order to match orchestrator contracts."""
+        return self.place_order(symbol, side, order_type, amount, price)
