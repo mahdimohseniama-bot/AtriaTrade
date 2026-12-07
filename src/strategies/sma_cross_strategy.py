@@ -86,6 +86,15 @@ class SMACrossStrategy:
             return self.engine.on_signal(payload)
         return payload
 
+    def evaluate(self, input_data=None, tick=None, **kwargs):
+        """Standard evaluation supporting tick dicts, numeric prices, and list of prices."""
+        src = input_data if input_data is not None else tick
+        if isinstance(src, dict):
+            return self.on_tick(src)
+        if src is None:
+            return "HOLD"
+        return self.generate_signal(src)
+
     def on_tick(self, tick_data: dict):
         if not isinstance(tick_data, dict):
             return None
