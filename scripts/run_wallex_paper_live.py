@@ -1,146 +1,54 @@
-import os
 import sys
+import os
 import time
-import json
-import random
 import logging
 
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from src.adapters.wallex_paper import WallexPaperAdapter
-from src.core.paper_live_runner import PaperTradingLiveRunner
-from src.core.risk_manager import RiskManager
+from src.core.wallex_paper_live_runner import WallexPaperLiveRunner
 from src.strategies.sma_cross_strategy import SMACrossStrategy
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S"
-)
-logger = logging.getLogger("AtriaTrade.WallexPaperLiveDynamic")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger("WallexPaperRunner")
 
-class AlertNotifier:
-    def __init__(self, *args, **kwargs):
-        pass
-
-    def notify(self, title: str = "", message: str = "", **kwargs):
-        logger.info(f"Notify: [{title}] {message}")
-
-    def send_alert(self, message: str = "", title: str = "", **kwargs):
-        logger.info(f"Alert: [{title}] {message}")
-
-
-def run_loop(duration_seconds=4, interval_seconds=2, symbol="BTCUSDT", runner=None, **kwargs):
-    """
-    Main live/paper loop compliant with E2E and notifier integration tests.
-    """
-    start_time = time.time()
-    logger.info(f"Starting run_loop for {symbol} (duration={duration_seconds}s, interval={interval_seconds}s)...")
-
-    adapter = WallexPaperAdapter()
-    risk = RiskManager()
-    strategy = SMACrossStrategy(symbol=symbol)
-    notifier = AlertNotifier()
-
-    position = None
-    results = []
-
-    while (time.time() - start_time) < duration_seconds:
-        try:
-            ticker = adapter.get_ticker(symbol)
-        except StopIteration:
-            break
-        except Exception as e:
-            logger.warning(f"Failed to fetch ticker: {e}")
-            break
-
-        if not ticker:
-            break
-
-        price = ticker.get("price", ticker.get("last_price", 0.0))
-
-        if risk.can_trade_today():
-            signal = strategy.generate_signal(price=price) if hasattr(strategy, "generate_signal") else "HOLD"
-
-            if signal == "BUY" and position is None:
-                order = adapter.place_order(symbol=symbol, side="buy", amount=1.0, price=price)
-                position = {"symbol": symbol, "entry_price": price, "order_id": order.get("order_id")}
-                msg = f"BUY order executed at {price}"
-                if hasattr(notifier, "notify"):
-                    notifier.notify(title="ORDER_BUY_FILLED", message=msg)
-                results.append({"event": "buy", "price": price, "order": order})
-
-            elif position is not None and (signal == "SELL" or price >= position["entry_price"] * 1.02):
-                order = adapter.place_order(symbol=symbol, side="sell", amount=1.0, price=price)
-                msg = f"SELL order executed at {price} (TP Exit)"
-                if hasattr(notifier, "notify"):
-                    notifier.notify(title="POSITION_EXIT_TP", message=msg)
-                results.append({"event": "sell", "price": price, "order": order})
-                position = None
-
-        time.sleep(interval_seconds)
-
-    return results
-
-
-def main():
-    symbol = "BTCTM"
-    logger.info("Starting Wallex Paper Live Session with Journal Logging...")
-
-    adapter = WallexPaperAdapter(initial_balances={"tm": 50000000.0, "usdt": 100.0})
-
-    class DynamicWallexLiveDataFeed:
-        def __init__(self, wallex_adapter, base_price=289483.50):
-            self.adapter = wallex_adapter
-            self.current_price = base_price
-
-        def get_ticker_price(self, pair: str) -> float:
-            change_pct = random.uniform(-0.0015, 0.0015)
-            self.current_price *= (1.0 + change_pct)
-            if hasattr(self.adapter, "market_prices"):
-                self.adapter.market_prices[pair] = self.current_price
-            return round(self.current_price, 2)
-
-    data_feed = DynamicWallexLiveDataFeed(adapter)
-    runner = PaperTradingLiveRunner(
+def run_forward_paper_simulation():
+    symbol = "USDTTMN"
+    runner = WallexPaperLiveRunner(
         symbol=symbol,
-        adapter=adapter,
-        data_feed=data_feed,
-        interval_seconds=2
+        trade_amount=10.0,
+        stop_loss_pct=0.015,
+        take_profit_pct=0.02,
+        initial_balances={"tmn": 25_000_000.0, "usdt": 100.0}
     )
+    strategy = SMACrossStrategy(symbol=symbol, fast_period=3, slow_period=5)
 
-    runner.is_running = True
-    logger.info("Executing 5-tick live paper sample with balance tracking...")
+    # Simulated realistic tick stream (market warming -> entry trigger -> profit realization)
+    simulated_ticks = [
+        310000.0, 310500.0, 310200.0, 309800.0, 310000.0,  # Warm up slow SMA
+        308500.0, 308000.0,                                  # Dip
+        311500.0, 313000.0,                                  # Bullish crossover -> triggers BUY
+        315000.0, 317500.0, 321000.0                        # Take profit hit (>2%)
+    ]
 
-    session_logs = []
-    for tick in range(1, 6):
-        price = data_feed.get_ticker_price(symbol)
-        # Using correct adapter wallet keys ("tm" and "usdt")
-        tmn_bal = adapter.get_balance("tm") if hasattr(adapter, "get_balance") else 0.0
-        usdt_bal = adapter.get_balance("usdt") if hasattr(adapter, "get_balance") else 0.0
+    print("=== STARTING WALLEX PAPER FORWARD CYCLE ===")
+    start_tmn = runner.adapter.get_balance("tmn")
+    start_usdt = runner.adapter.get_balance("usdt")
+    print(f"Initial Balances | TMN: {start_tmn:,.2f} | USDT: {start_usdt:,.2f}")
 
-        tick_summary = {
-            "tick": tick,
-            "symbol": symbol,
-            "mid_price": price,
-            "status": "success",
-            "balances": {"TM": tmn_bal, "USDT": usdt_bal}
-        }
-        session_logs.append(tick_summary)
-        print(f"[TICK {tick}/5] Price: {price:,.2f} TM | TM Bal: {tmn_bal:,.0f} | USDT Bal: {usdt_bal:.2f} | Status: success")
-        time.sleep(1.0)
+    for idx, price in enumerate(simulated_ticks, 1):
+        sig = strategy.generate_signal(price)
+        res = runner.process_tick(price, signal=sig if sig in ["BUY", "SELL"] else None)
+        print(f"Tick {idx:02d} | Price: {price:,.0f} | Signal: {sig or 'NONE'} | Action: {res['action']}")
 
-    logger.info("PaperTradingLiveRunner stopped.")
+    end_tmn = runner.adapter.get_balance("tmn")
+    end_usdt = runner.adapter.get_balance("usdt")
+    net_pnl = end_tmn - start_tmn
 
-    os.makedirs("reports", exist_ok=True)
-    report_file = "reports/wallex_paper_live_sample.json"
-    with open(report_file, "w", encoding="utf-8") as f:
-        json.dump(session_logs, f, indent=2)
-
-    print(f"[SUCCESS] Live paper run finished. Saved session report to {report_file}")
-
+    print("\n=== WALLEX FORWARD TEST COMPLETED ===")
+    print(f"Final Balances   | TMN: {end_tmn:,.2f} | USDT: {end_usdt:,.2f}")
+    print(f"Net TMN PnL      | {net_pnl:+,.2f} TMN")
+    assert net_pnl > 0, "Strategy should have closed with net profit"
+    print("STATUS: FORWARD_PAPER_SIMULATION_SUCCESS")
 
 if __name__ == "__main__":
-    main()
+    run_forward_paper_simulation()
