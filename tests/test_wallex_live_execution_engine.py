@@ -1,92 +1,61 @@
 import pytest
-from unittest.mock import MagicMock
+from decimal import Decimal
+from src.adapters.wallex_live_order_router import WallexLiveOrderRouter
 from src.core.wallex_live_execution_engine import WallexLiveExecutionEngine
 
-@pytest.fixture
-def mock_adapter():
-    adapter = MagicMock()
-    adapter.create_order.return_value = {"order_id": "WALLEX_12345", "status": "FILLED"}
-    return adapter
 
-@pytest.fixture
-def mock_coordinator():
-    coordinator = MagicMock()
-    coordinator.evaluate_pre_trade_safety.return_value = {
-        "allowed": True,
-        "reason": "APPROVED",
-        "effective_price": 100.05
-    }
-    return coordinator
+def test_wallex_live_engine_hold_signal():
+    router = WallexLiveOrderRouter(api_key="mock_key", dry_run_override=True)
+    engine = WallexLiveExecutionEngine(router=router, symbol="USDTTMN")
 
-@pytest.fixture
-def mock_sizer():
-    sizer = MagicMock()
-    sizer.compute_size.return_value = {
-        "allowed": True,
-        "reason": "SIZE_CALCULATED_SUCCESSFULLY",
-        "size": 0.1,
-        "notional": 10.0
-    }
-    return sizer
+    result = engine.execute_signal("HOLD", Decimal("298500"))
+    assert result["status"] == "SKIPPED"
+    assert len(engine.active_orders_history) == 0
 
-def test_execution_engine_success(mock_adapter, mock_coordinator, mock_sizer):
-    engine = WallexLiveExecutionEngine(mock_adapter, mock_coordinator, mock_sizer)
-    orderbook = {"bids": [[100.0, 1.0]], "asks": [[100.1, 1.0]]}
-    
-    res = engine.execute_live_order(
-        symbol="BTCUSDT",
-        side="BUY",
-        account_balance=15.0,
-        entry_price=100.0,
-        stop_loss_price=95.0,
-        orderbook=orderbook,
-        reference_price=100.0
+
+def test_wallex_live_engine_buy_execution_dry_run():
+    router = WallexLiveOrderRouter(
+        api_key="mock_key",
+        max_order_tmn_budget=Decimal("350000.0"),
+        dry_run_override=True,
     )
-    
-    assert res["status"] == "EXECUTED"
-    assert res["quantity"] == 0.1
-    assert res["exchange_response"]["order_id"] == "WALLEX_12345"
-    mock_adapter.create_order.assert_called_once()
-
-def test_execution_engine_blocked_by_sizer(mock_adapter, mock_coordinator, mock_sizer):
-    mock_sizer.compute_size.return_value = {
-        "allowed": False,
-        "reason": "BALANCE_BELOW_MIN_NOTIONAL",
-        "size": 0.0
-    }
-    engine = WallexLiveExecutionEngine(mock_adapter, mock_coordinator, mock_sizer)
-    
-    res = engine.execute_live_order(
-        symbol="BTCUSDT",
-        side="BUY",
-        account_balance=2.0,
-        entry_price=100.0,
-        stop_loss_price=95.0,
-        orderbook={},
-        reference_price=100.0
+    engine = WallexLiveExecutionEngine(
+        router=router,
+        symbol="USDTTMN",
+        max_position_size=Decimal("1.0"),
     )
-    
-    assert res["status"] == "REJECTED"
-    assert res["stage"] == "POSITION_SIZER"
-    mock_adapter.create_order.assert_not_called()
 
-def test_execution_engine_blocked_by_coordinator(mock_adapter, mock_coordinator, mock_sizer):
-    mock_coordinator.evaluate_pre_trade_safety.return_value = {
-        "allowed": False,
-        "reason": "EXCESSIVE_SLIPPAGE"
-    }
-    engine = WallexLiveExecutionEngine(mock_adapter, mock_coordinator, mock_sizer)
-    
-    res = engine.execute_live_order(
-        symbol="BTCUSDT",
-        side="BUY",
-        account_balance=15.0,
-        entry_price=100.0,
-        stop_loss_price=95.0,
-        orderbook={},
-        reference_price=100.0
+    res = engine.execute_signal(
+        signal_type="BUY",
+        current_price=Decimal("298800"),
+        quantity=Decimal("1.0"),
     )
-    
-    assert res["status"] == "REJECTED"
-    assert res["stage"] == "SAFETY_COORDINATOR"
-    mock_adapter.create_order.assert_not_called()
+
+    assert res["success"] is True
+    assert res["status"] == "ACCEPTED_MOCK"
+    assert len(engine.active_orders_history) == 1
+    assert engine.active_orders_history[0]["side"] == "BUY"
+
+
+def test_wallex_live_engine_caps_excessive_quantity():
+    router = WallexLiveOrderRouter(
+        api_key="mock_key",
+        max_order_tmn_budget=Decimal("500000.0"),
+        dry_run_override=True,
+    )
+    engine = WallexLiveExecutionEngine(
+        router=router,
+        symbol="USDTTMN",
+        max_position_size=Decimal("1.0"),
+    )
+
+    # Requesting 2.5 USDT should be automatically capped at 1.0 USDT
+    res = engine.execute_signal(
+        signal_type="SELL",
+        current_price=Decimal("298900"),
+        quantity=Decimal("2.5"),
+    )
+
+    assert res["success"] is True
+    assert Decimal(res["quantity"]) == Decimal("1.0")
+    assert engine.active_orders_history[0]["quantity"] == 1.0
