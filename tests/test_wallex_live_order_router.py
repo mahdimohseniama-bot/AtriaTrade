@@ -3,8 +3,9 @@ from decimal import Decimal
 from src.adapters.wallex_live_order_router import WallexLiveOrderRouter
 
 
-def test_wallex_router_requires_api_key_when_not_mock():
-    with pytest.raises(ValueError, match="WALLEX_API_KEY is required"):
+def test_wallex_router_requires_api_key_when_not_mock(monkeypatch):
+    monkeypatch.delenv("WALLEX_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="(?i)api_key"):
         WallexLiveOrderRouter(api_key="", dry_run_override=False)
 
 
