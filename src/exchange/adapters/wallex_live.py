@@ -39,6 +39,20 @@ class WallexLiveClient:
     def is_authenticated(self) -> bool:
         return bool(self.api_key and len(self.api_key.strip()) > 10)
 
+    @staticmethod
+    def normalize_symbol(symbol: str) -> str:
+        """
+        Normalize standard symbols to Wallex API depth/order standard:
+        e.g., 'BTCTM', 'BTC/TMN', 'btc-tmn' -> 'btctmn'
+              'USDTTM', 'USDT/TMN' -> 'usdttmn'
+        """
+        clean = symbol.upper().replace("/", "").replace("-", "").replace("_", "")
+        if clean.endswith("TMN"):
+            return clean.lower()
+        if clean.endswith("TM"):
+            return f"{clean[:-2]}TMN".lower()
+        return clean.lower()
+
     def get_account_balances(self) -> Dict[str, Any]:
         """Fetch real account balances from Wallex."""
         if not self.is_authenticated():
@@ -54,11 +68,12 @@ class WallexLiveClient:
         except requests.exceptions.RequestException as e:
             return {"success": False, "error": str(e)}
 
-    def get_order_book(self, symbol: str = "BTCTM") -> Dict[str, Any]:
+    def get_order_book(self, symbol: str = "btctmn") -> Dict[str, Any]:
         """Fetch live depth/orderbook for symbol."""
+        norm_symbol = self.normalize_symbol(symbol)
         endpoint = f"{self.BASE_URL}/v1/depth"
         try:
-            response = self.session.get(endpoint, params={"symbol": symbol}, timeout=self.timeout)
+            response = self.session.get(endpoint, params={"symbol": norm_symbol}, timeout=self.timeout)
             if response.status_code == 200:
                 data = response.json()
                 return {"success": True, "result": data.get("result", {})}
@@ -85,7 +100,7 @@ class WallexLiveClient:
 
         endpoint = f"{self.BASE_URL}/v1/account/orders"
         payload = {
-            "symbol": symbol,
+            "symbol": self.normalize_symbol(symbol),
             "type": normalized_side,
             "order_type": normalized_type,
             "price": str(price) if normalized_type == "limit" else None,

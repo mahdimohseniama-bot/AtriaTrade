@@ -11,11 +11,18 @@ def test_wallex_live_auth_status(monkeypatch):
     client_empty = WallexLiveClient(api_key="")
     assert not client_empty.is_authenticated()
 
-    client_short = WallexLiveClient(api_key="short_key")
+    client_short = WallexLiveClient(api_key="12345")
     assert not client_short.is_authenticated()
 
-    client_with_key = WallexLiveClient(api_key="valid_long_test_api_key_12345")
+    client_with_key = WallexLiveClient(api_key="my-real-secret-key-12345")
     assert client_with_key.is_authenticated()
+
+def test_wallex_symbol_normalization():
+    assert WallexLiveClient.normalize_symbol("BTCTM") == "btctmn"
+    assert WallexLiveClient.normalize_symbol("BTC/TMN") == "btctmn"
+    assert WallexLiveClient.normalize_symbol("btc-tmn") == "btctmn"
+    assert WallexLiveClient.normalize_symbol("USDTTM") == "usdttmn"
+    assert WallexLiveClient.normalize_symbol("btcusdt") == "btcusdt"
 
 def test_wallex_live_unauthenticated_calls():
     client = WallexLiveClient(api_key="")
@@ -32,7 +39,7 @@ def test_wallex_live_unauthenticated_calls():
     assert "WALLEX_API_KEY" in res_cancel["error"]
 
 def test_wallex_live_order_input_validation():
-    client = WallexLiveClient(api_key="valid_long_test_api_key_12345")
+    client = WallexLiveClient(api_key="my-real-secret-key-12345")
     res_invalid_side = client.place_order(symbol="BTCTM", side="HOLD", order_type="limit", price=100, quantity=1)
     assert res_invalid_side["success"] is False
     assert "Invalid side" in res_invalid_side["error"]
@@ -43,7 +50,7 @@ def test_wallex_live_order_input_validation():
 
 def test_wallex_live_safe_place_order_blocks_unsafe():
     guard = WallexLiveSafetyGuard(max_order_value_toman=500_000.0)
-    client = WallexLiveClient(api_key="valid_long_test_api_key_12345", safety_guard=guard)
+    client = WallexLiveClient(api_key="my-real-secret-key-12345", safety_guard=guard)
 
     # Below 100k limit -> rejected
     res_low = client.safe_place_order(symbol="BTCTM", side="buy", order_type="limit", price=500_000_000.0, quantity=0.0001)
@@ -67,7 +74,7 @@ def test_wallex_live_get_orderbook_mock(mock_get):
     }
     mock_get.return_value = mock_response
 
-    client = WallexLiveClient(api_key="valid_long_test_api_key_12345")
+    client = WallexLiveClient(api_key="my-real-secret-key-12345")
     depth = client.get_order_book("BTCTM")
     assert depth["success"] is True
     assert "bid" in depth["result"]

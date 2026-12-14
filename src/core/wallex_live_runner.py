@@ -1,129 +1,179 @@
 import time
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from src.exchange.adapters.wallex_live import WallexLiveClient
-from src.exchange.adapters.wallex_safety_guard import WallexLiveSafetyGuard
+from src.strategies.wallex_micro_strategy import WallexMicroStrategy
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s"
-)
-logger = logging.getLogger("WallexLiveRunner")
+logger = logging.getLogger("AtriaTrade.WallexLiveRunner")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+    handler.setFormatter(formatter)
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
 
 class WallexLiveRunner:
     """
-    Orchestrates live micro-capital trading execution on Wallex.
-    Features state synchronization, tick loop, strict safety guardrails, and graceful halts.
+    Live trading runner and orchestrator for Wallex.
+    Safely executes micro-orders, tracks real market spread,
+    and enforces capital tripwires.
     """
     def __init__(
         self,
-        client: Optional[WallexLiveClient] = None,
-        symbol: str = "BTCTM",
-        interval_seconds: int = 5,
-        max_order_toman: float = 1_000_000.0,
-        max_daily_loss_toman: float = 300_000.0
+        client: WallexLiveClient,
+        symbol: str = "btctmn",
+        interval_seconds: int = 10,
+        max_order_toman: float = 500_000.0,
+        max_daily_loss_toman: float = 200_000.0,
+        max_spread_pct: float = 0.80,
+        strategy: Optional[WallexMicroStrategy] = None
     ):
-        self.symbol = symbol
+        self.client = client
+        self.symbol = self.client.normalize_symbol(symbol)
         self.interval_seconds = interval_seconds
-        self.safety_guard = WallexLiveSafetyGuard(
-            max_order_value_toman=max_order_toman,
-            max_daily_loss_toman=max_daily_loss_toman
-        )
-        self.client = client or WallexLiveClient(safety_guard=self.safety_guard)
-        self.is_running = False
-        self.active_position: Optional[Dict[str, Any]] = None
-        self.executed_trades_count = 0
+        self.max_order_toman = max_order_toman
+        self.max_daily_loss_toman = max_daily_loss_toman
+        self.max_spread_pct = max_spread_pct
+        self.strategy = strategy or WallexMicroStrategy()
+
+        self.running = False
+        self.daily_realized_loss = 0.0
+        self.total_orders_placed = 0
+        self.current_position: Optional[Dict[str, Any]] = None
 
     def get_latest_market_snapshot(self) -> Dict[str, Any]:
-        """Fetch current best bid/ask and spread from live orderbook."""
-        ob = self.client.get_order_book(self.symbol)
-        if not ob.get("success"):
-            logger.warning(f"Failed to fetch orderbook: {ob.get('error')}")
-            return {"valid": False}
+        """Fetch and parse live orderbook snapshot from Wallex."""
+        depth = self.client.get_order_book(self.symbol)
+        if not depth.get("success"):
+            logger.warning(f"Failed to fetch orderbook for {self.symbol}: {depth.get('error')}")
+            return {"valid": False, "error": depth.get("error")}
 
-        result = ob.get("result", {})
-        bids = result.get("bid", [])
-        asks = result.get("ask", [])
+        res = depth.get("result", {})
+        bids = res.get("bid", [])
+        asks = res.get("ask", [])
 
         if not bids or not asks:
-            return {"valid": False}
+            return {"valid": False, "error": "Empty orderbook received"}
 
-        best_bid = float(bids[0]["price"])
-        best_ask = float(asks[0]["price"])
-        spread_pct = ((best_ask - best_bid) / best_bid) * 100.0
+        try:
+            best_bid = float(bids[0]["price"]) if isinstance(bids[0], dict) else float(bids[0][0])
+            best_ask = float(asks[0]["price"]) if isinstance(asks[0], dict) else float(asks[0][0])
+            spread_pct = ((best_ask - best_bid) / best_bid) * 100.0 if best_bid > 0 else 0.0
+
+            return {
+                "valid": True,
+                "symbol": self.symbol,
+                "best_bid": best_bid,
+                "best_ask": best_ask,
+                "mid_price": (best_bid + best_ask) / 2.0,
+                "spread_pct": round(spread_pct, 4),
+                "raw_bids": bids,
+                "raw_asks": asks
+            }
+        except (KeyError, IndexError, ValueError) as e:
+            logger.error(f"Error parsing orderbook data: {e}")
+            return {"valid": False, "error": str(e)}
+
+    def evaluate_spread_safety(self, snapshot: Dict[str, Any]) -> bool:
+        """Check if market spread is tight enough for safe micro-execution."""
+        if not snapshot.get("valid"):
+            return False
+        spread = snapshot.get("spread_pct", 99.0)
+        if spread > self.max_spread_pct:
+            logger.warning(f"Spread too wide ({spread:.3f}% > {self.max_spread_pct}%). Skipping execution cycle.")
+            return False
+        return True
+
+    def execute_live_cycle(self, dry_run: bool = True) -> Dict[str, Any]:
+        """Execute a single evaluation cycle: check spread, risk rules, and signals."""
+        snapshot = self.get_latest_market_snapshot()
+        if not snapshot.get("valid"):
+            return {"status": "skipped", "reason": "invalid_market_snapshot"}
+
+        spread_ok = self.evaluate_spread_safety(snapshot)
+        if not spread_ok:
+            return {"status": "skipped", "reason": "excessive_spread", "spread_pct": snapshot["spread_pct"]}
+
+        if self.daily_realized_loss >= self.max_daily_loss_toman:
+            logger.critical(f"Daily loss tripwire triggered! ({self.daily_realized_loss:,.0f} TM >= {self.max_daily_loss_toman:,.0f} TM). Halting execution.")
+            return {"status": "halted", "reason": "daily_loss_limit_reached"}
+
+        signal = self.strategy.evaluate_signal(snapshot, snapshot.get("raw_bids", []), snapshot.get("raw_asks", []))
+        execution_result = "NONE"
+
+        # Signal execution handling
+        if signal == "BUY" and self.current_position is None:
+            price = snapshot["best_ask"]
+            qty = round(self.max_order_toman / price, 6) if price > 0 else 0.0
+            if qty > 0:
+                if dry_run:
+                    execution_result = f"SIMULATED_BUY @ {price:,.0f} TM (qty: {qty})"
+                    self.current_position = {"entry_price": price, "quantity": qty}
+                    self.total_orders_placed += 1
+                else:
+                    order_res = self.client.safe_place_order(self.symbol, "buy", "limit", price, qty)
+                    if order_res.get("success"):
+                        execution_result = f"LIVE_BUY_PLACED @ {price:,.0f} TM"
+                        self.current_position = {"entry_price": price, "quantity": qty}
+                        self.total_orders_placed += 1
+                    else:
+                        execution_result = f"BUY_FAILED: {order_res.get('error')}"
+
+        elif signal == "SELL" and self.current_position is not None:
+            price = snapshot["best_bid"]
+            qty = self.current_position["quantity"]
+            entry_price = self.current_position["entry_price"]
+            pnl_tm = (price - entry_price) * qty
+
+            if dry_run:
+                execution_result = f"SIMULATED_SELL @ {price:,.0f} TM | PnL: {pnl_tm:+,.0f} TM"
+                self.current_position = None
+                self.total_orders_placed += 1
+                if pnl_tm < 0:
+                    self.daily_realized_loss += abs(pnl_tm)
+            else:
+                order_res = self.client.safe_place_order(self.symbol, "sell", "limit", price, qty)
+                if order_res.get("success"):
+                    execution_result = f"LIVE_SELL_PLACED @ {price:,.0f} TM | PnL: {pnl_tm:+,.0f} TM"
+                    self.current_position = None
+                    self.total_orders_placed += 1
+                    if pnl_tm < 0:
+                        self.daily_realized_loss += abs(pnl_tm)
+                else:
+                    execution_result = f"SELL_FAILED: {order_res.get('error')}"
 
         return {
-            "valid": True,
-            "best_bid": best_bid,
-            "best_ask": best_ask,
-            "mid_price": (best_bid + best_ask) / 2.0,
-            "spread_pct": spread_pct
+            "status": "ready",
+            "symbol": self.symbol,
+            "mid_price": snapshot["mid_price"],
+            "spread_pct": snapshot["spread_pct"],
+            "signal": signal,
+            "execution": execution_result,
+            "dry_run": dry_run
         }
 
-    def evaluate_and_execute_signal(self, signal: str, market_data: Dict[str, Any], target_capital_toman: float) -> Dict[str, Any]:
-        """
-        Evaluate signal against current portfolio state and execute safely.
-        """
-        if not market_data.get("valid"):
-            return {"executed": False, "reason": "Invalid market snapshot"}
+    def run_loop(self, iterations: Optional[int] = None, dry_run: bool = True) -> None:
+        """Run continuous live/dry monitoring loop with clean exit."""
+        self.running = True
+        logger.info(f"Starting Wallex Live Runner loop for {self.symbol} (Dry-Run: {dry_run}, Interval: {self.interval_seconds}s)")
+        count = 0
+        try:
+            while self.running:
+                res = self.execute_live_cycle(dry_run=dry_run)
+                if res.get("status") == "halted":
+                    break
 
-        if signal == "BUY" and self.active_position is None:
-            price = market_data["best_ask"]
-            quantity = target_capital_toman / price
-            
-            # Round quantity to safe precision (e.g. 6 decimals for crypto)
-            quantity = round(quantity, 6)
+                if res.get("status") == "ready":
+                    exec_info = f" | Exec: {res['execution']}" if res['execution'] != "NONE" else ""
+                    logger.info(f"[CYCLE {count+1}] Symbol={res['symbol']} | Mid={res['mid_price']:,.0f} TM | Spread={res['spread_pct']:.3f}% | Sig={res['signal']}{exec_info}")
 
-            order_res = self.client.safe_place_order(
-                symbol=self.symbol,
-                side="buy",
-                order_type="limit",
-                price=price,
-                quantity=quantity
-            )
+                count += 1
+                if iterations is not None and count >= iterations:
+                    break
 
-            if order_res.get("success"):
-                self.active_position = {
-                    "symbol": self.symbol,
-                    "entry_price": price,
-                    "quantity": quantity,
-                    "timestamp": time.time()
-                }
-                self.executed_trades_count += 1
-                logger.info(f"BUY order executed successfully: {quantity} {self.symbol} @ {price:,.0f} TM")
-                return {"executed": True, "side": "buy", "price": price, "quantity": quantity}
-            else:
-                logger.warning(f"BUY order failed: {order_res.get('error')}")
-                return {"executed": False, "reason": order_res.get("error")}
-
-        elif signal == "SELL" and self.active_position is not None:
-            price = market_data["best_bid"]
-            quantity = self.active_position["quantity"]
-
-            order_res = self.client.safe_place_order(
-                symbol=self.symbol,
-                side="sell",
-                order_type="limit",
-                price=price,
-                quantity=quantity
-            )
-
-            if order_res.get("success"):
-                entry_price = self.active_position["entry_price"]
-                pnl_toman = (price - entry_price) * quantity
-                if pnl_toman < 0:
-                    self.safety_guard.record_loss(abs(pnl_toman))
-
-                logger.info(f"SELL order executed successfully: PnL = {pnl_toman:+,.0f} TM")
-                self.active_position = None
-                self.executed_trades_count += 1
-                return {"executed": True, "side": "sell", "price": price, "pnl_toman": pnl_toman}
-            else:
-                logger.warning(f"SELL order failed: {order_res.get('error')}")
-                return {"executed": False, "reason": order_res.get("error")}
-
-        return {"executed": False, "reason": "No actionable trigger"}
-
-    def stop(self) -> None:
-        self.is_running = False
-        logger.info("WallexLiveRunner stopped gracefully.")
+                time.sleep(self.interval_seconds)
+        except KeyboardInterrupt:
+            logger.info("Termination signal received. Shutting down gracefully...")
+        finally:
+            self.running = False
+            logger.info(f"Session finished. Total cycles completed: {count}. Orders placed: {self.total_orders_placed}.")
