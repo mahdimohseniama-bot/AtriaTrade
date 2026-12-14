@@ -81,19 +81,43 @@ class WallexPaperAdapter:
     def get_ticker(self, symbol: str) -> Dict[str, Any]:
         norm = self.normalize_symbol(symbol)
         compact = self._compact_symbol(symbol)
-        price = self.market_prices.get(compact, 50000.0)
-        spread = 0.0005
-        bid = round(price * (1 - spread), 6)
-        ask = round(price * (1 + spread), 6)
         now_ms = int(time.time() * 1000)
+
+        best_bid = None
+        best_ask = None
+
+        # 1. Try orderbook live depth first
+        try:
+            ob_func = getattr(self, "get_orderbook", None) or getattr(self, "get_order_book", None)
+            if ob_func:
+                depth = ob_func(symbol)
+                bids = depth.get("bids", [])
+                asks = depth.get("asks", [])
+                if bids:
+                    best_bid = float(bids[0]["price"]) if isinstance(bids[0], dict) else float(bids[0][0])
+                if asks:
+                    best_ask = float(asks[0]["price"]) if isinstance(asks[0], dict) else float(asks[0][0])
+        except Exception:
+            pass
+
+        # 2. If orderbook did not return, fallback to cached price
+        if best_bid is None or best_ask is None:
+            cached = float(self.market_prices.get(compact, 290250.0))
+            best_bid = round(cached * 0.9995, 2)
+            best_ask = round(cached * 1.0005, 2)
+
+        mid_price = round((best_bid + best_ask) / 2.0, 2)
+        self.market_prices[compact] = mid_price
+
         return {
             "symbol": norm,
-            "last": float(price),
-            "lastPrice": float(price),
-            "bid": float(bid),
-            "ask": float(ask),
-            "bidPrice": float(bid),
-            "askPrice": float(ask),
+            "last": mid_price,
+            "last_price": mid_price,
+            "lastPrice": mid_price,
+            "bid": best_bid,
+            "ask": best_ask,
+            "bidPrice": best_bid,
+            "askPrice": best_ask,
             "timestamp": now_ms,
             "time": now_ms
         }
@@ -103,7 +127,7 @@ class WallexPaperAdapter:
         compact = self._compact_symbol(symbol)
 
         try:
-            resp = requests.get(f"https://api.wallex.ir/v1/depth?symbol={compact}", timeout=1)
+            resp = requests.get(f"https://api.wallex.ir/v1/depth?symbol={compact}", timeout=6)
             if resp.status_code == 200:
                 data = resp.json()
                 if "result" in data and isinstance(data["result"], dict):
