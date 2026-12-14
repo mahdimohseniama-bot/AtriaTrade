@@ -70,3 +70,36 @@ def test_runner_run_loop_bounded(mock_client):
     runner = WallexLiveRunner(client=mock_client, symbol="BTCTM", interval_seconds=0)
     runner.run_loop(iterations=3, dry_run=True)
     assert runner.running is False
+
+def test_runner_simulated_buy_and_sell_cycle(mock_client):
+    mock_strat = MagicMock()
+    runner = WallexLiveRunner(client=mock_client, symbol="BTCTM", strategy=mock_strat, max_order_toman=500_000.0)
+    
+    # 1. Simulate BUY signal
+    mock_strat.evaluate_signal.return_value = "BUY"
+    mock_client.get_order_book.return_value = {
+        "success": True,
+        "result": {
+            "bid": [{"price": "10000000000", "quantity": "0.1"}],
+            "ask": [{"price": "10000000000", "quantity": "0.1"}]
+        }
+    }
+    buy_res = runner.execute_live_cycle(dry_run=True)
+    assert "SIMULATED_BUY" in buy_res["execution"]
+    assert runner.current_position is not None
+    assert runner.total_orders_placed == 1
+
+    # 2. Simulate SELL signal at profit
+    mock_strat.evaluate_signal.return_value = "SELL"
+    mock_client.get_order_book.return_value = {
+        "success": True,
+        "result": {
+            "bid": [{"price": "10100000000", "quantity": "0.1"}],
+            "ask": [{"price": "10100000000", "quantity": "0.1"}]
+        }
+    }
+    sell_res = runner.execute_live_cycle(dry_run=True)
+    assert "SIMULATED_SELL" in sell_res["execution"]
+    assert "PnL: +" in sell_res["execution"]
+    assert runner.current_position is None
+    assert runner.total_orders_placed == 2

@@ -1,8 +1,9 @@
 import time
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from src.exchange.adapters.wallex_live import WallexLiveClient
 from src.strategies.wallex_micro_strategy import WallexMicroStrategy
+from src.core.wallex_trade_journal import WallexTradeJournal
 
 logger = logging.getLogger("AtriaTrade.WallexLiveRunner")
 if not logger.handlers:
@@ -16,7 +17,7 @@ class WallexLiveRunner:
     """
     Live trading runner and orchestrator for Wallex.
     Safely executes micro-orders, tracks real market spread,
-    and enforces capital tripwires.
+    enforces capital tripwires, and persists journal records.
     """
     def __init__(
         self,
@@ -26,7 +27,8 @@ class WallexLiveRunner:
         max_order_toman: float = 500_000.0,
         max_daily_loss_toman: float = 200_000.0,
         max_spread_pct: float = 0.80,
-        strategy: Optional[WallexMicroStrategy] = None
+        strategy: Optional[WallexMicroStrategy] = None,
+        journal: Optional[WallexTradeJournal] = None
     ):
         self.client = client
         self.symbol = self.client.normalize_symbol(symbol)
@@ -35,6 +37,7 @@ class WallexLiveRunner:
         self.max_daily_loss_toman = max_daily_loss_toman
         self.max_spread_pct = max_spread_pct
         self.strategy = strategy or WallexMicroStrategy()
+        self.journal = journal or WallexTradeJournal()
 
         self.running = False
         self.daily_realized_loss = 0.0
@@ -101,20 +104,19 @@ class WallexLiveRunner:
         signal = self.strategy.evaluate_signal(snapshot, snapshot.get("raw_bids", []), snapshot.get("raw_asks", []))
         execution_result = "NONE"
 
-        # Signal execution handling
         if signal == "BUY" and self.current_position is None:
             price = snapshot["best_ask"]
             qty = round(self.max_order_toman / price, 6) if price > 0 else 0.0
             if qty > 0:
                 if dry_run:
                     execution_result = f"SIMULATED_BUY @ {price:,.0f} TM (qty: {qty})"
-                    self.current_position = {"entry_price": price, "quantity": qty}
+                    self.current_position = {"entry_price": price, "quantity": qty, "symbol": self.symbol}
                     self.total_orders_placed += 1
                 else:
                     order_res = self.client.safe_place_order(self.symbol, "buy", "limit", price, qty)
                     if order_res.get("success"):
                         execution_result = f"LIVE_BUY_PLACED @ {price:,.0f} TM"
-                        self.current_position = {"entry_price": price, "quantity": qty}
+                        self.current_position = {"entry_price": price, "quantity": qty, "symbol": self.symbol}
                         self.total_orders_placed += 1
                     else:
                         execution_result = f"BUY_FAILED: {order_res.get('error')}"
@@ -125,8 +127,18 @@ class WallexLiveRunner:
             entry_price = self.current_position["entry_price"]
             pnl_tm = (price - entry_price) * qty
 
+            trade_record = {
+                "symbol": self.symbol,
+                "entry_price": entry_price,
+                "exit_price": price,
+                "quantity": qty,
+                "pnl_toman": round(pnl_tm, 2),
+                "mode": "DRY_RUN" if dry_run else "REAL"
+            }
+
             if dry_run:
                 execution_result = f"SIMULATED_SELL @ {price:,.0f} TM | PnL: {pnl_tm:+,.0f} TM"
+                self.journal.record_trade(trade_record)
                 self.current_position = None
                 self.total_orders_placed += 1
                 if pnl_tm < 0:
@@ -135,6 +147,7 @@ class WallexLiveRunner:
                 order_res = self.client.safe_place_order(self.symbol, "sell", "limit", price, qty)
                 if order_res.get("success"):
                     execution_result = f"LIVE_SELL_PLACED @ {price:,.0f} TM | PnL: {pnl_tm:+,.0f} TM"
+                    self.journal.record_trade(trade_record)
                     self.current_position = None
                     self.total_orders_placed += 1
                     if pnl_tm < 0:
@@ -176,4 +189,5 @@ class WallexLiveRunner:
             logger.info("Termination signal received. Shutting down gracefully...")
         finally:
             self.running = False
-            logger.info(f"Session finished. Total cycles completed: {count}. Orders placed: {self.total_orders_placed}.")
+            summary = self.journal.get_summary_stats()
+            logger.info(f"Session finished. Cycles: {count} | Total Trades: {summary['total_trades']} | Total PnL: {summary['total_pnl_toman']:+,.0f} TM")
