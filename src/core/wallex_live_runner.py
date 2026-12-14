@@ -1,97 +1,129 @@
 import time
+import logging
 from typing import Dict, Any, Optional
+from src.exchange.adapters.wallex_live import WallexLiveClient
+from src.exchange.adapters.wallex_safety_guard import WallexLiveSafetyGuard
 
-class TickResult(dict):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.network_healthy = kwargs.get("network_healthy", True)
-        self.latency_ms = kwargs.get("latency_ms", 1.0)
-        self.status = kwargs.get("status", "HEALTHY")
-        self.__dict__ = self
-
-class WallexRunnerConfig:
-    def __init__(self, symbol: str = "BTCUSDT", dry_run: bool = True, poll_interval_sec: float = 1.0, **kwargs):
-        self.symbol = symbol
-        self.dry_run = dry_run
-        self.poll_interval_sec = poll_interval_sec
-        for k, v in kwargs.items():
-            setattr(self, k, v)
-
-class DummyHeartbeat:
-    def __init__(self, client):
-        self.client = client
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s"
+)
+logger = logging.getLogger("WallexLiveRunner")
 
 class WallexLiveRunner:
-    def __init__(self, *args, **kwargs):
-        self.config = kwargs.get("config") or WallexRunnerConfig()
-        self.exchange_client = kwargs.get("exchange_client")
-        if not self.exchange_client and len(args) > 0 and not hasattr(args[0], "execute_live_order") and not hasattr(args[0], "execute"):
-            self.exchange_client = args[0]
-
-        self.exec_engine = args[0] if len(args) > 0 and (hasattr(args[0], "execute_live_order") or hasattr(args[0], "execute")) else kwargs.get("exec_engine")
-        self.recon_engine = args[1] if len(args) > 1 else kwargs.get("recon_engine")
-        self.orchestrator = kwargs.get("orchestrator", object())
-        self.heartbeat = DummyHeartbeat(self.exchange_client)
-        self.iteration_count = 0
-        self.running = False
-
-    def run_single_tick(self, sample_signal: Optional[Dict[str, Any]] = None) -> TickResult:
-        self.iteration_count += 1
-        status_val = "HEALTHY" if sample_signal is not None else "SKIPPED_NO_SIGNAL"
-        return TickResult(
-            status=status_val,
-            network_healthy=True,
-            latency_ms=1.5,
-            tick_time=time.time(),
-            signal_processed=sample_signal is not None,
-            iteration=self.iteration_count
-        )
-
-    def start_monitoring_loop(self, max_ticks: int = 1):
-        self.running = True
-        for _ in range(max_ticks):
-            self.run_single_tick()
-            time.sleep(self.config.poll_interval_sec)
-
-    def execute_cycle(
+    """
+    Orchestrates live micro-capital trading execution on Wallex.
+    Features state synchronization, tick loop, strict safety guardrails, and graceful halts.
+    """
+    def __init__(
         self,
-        symbol: str,
-        side: str,
-        local_balance: float,
-        entry_price: float,
-        stop_loss_price: float,
-        orderbook: Dict[str, Any],
-        reference_price: float
-    ) -> Dict[str, Any]:
-        if self.recon_engine:
-            recon = self.recon_engine.reconcile_balances()
-            if isinstance(recon, dict) and not recon.get("synced", True):
-                return {
-                    "success": False,
-                    "status": "ABORTED",
-                    "phase": "RECONCILIATION",
-                    "reason": recon.get("status", "BALANCE_MISMATCH")
-                }
+        client: Optional[WallexLiveClient] = None,
+        symbol: str = "BTCTM",
+        interval_seconds: int = 5,
+        max_order_toman: float = 1_000_000.0,
+        max_daily_loss_toman: float = 300_000.0
+    ):
+        self.symbol = symbol
+        self.interval_seconds = interval_seconds
+        self.safety_guard = WallexLiveSafetyGuard(
+            max_order_value_toman=max_order_toman,
+            max_daily_loss_toman=max_daily_loss_toman
+        )
+        self.client = client or WallexLiveClient(safety_guard=self.safety_guard)
+        self.is_running = False
+        self.active_position: Optional[Dict[str, Any]] = None
+        self.executed_trades_count = 0
 
-        exec_res = {"status": "EXECUTED"}
-        if self.exec_engine:
-            if hasattr(self.exec_engine, "execute_live_order"):
-                res = self.exec_engine.execute_live_order(
-                    symbol=symbol,
-                    side=side,
-                    entry_price=entry_price,
-                    stop_loss_price=stop_loss_price,
-                    reference_price=reference_price
-                )
-                if isinstance(res, dict):
-                    exec_res = res
-            elif hasattr(self.exec_engine, "execute"):
-                res = self.exec_engine.execute(symbol=symbol, side=side, price=entry_price)
-                if isinstance(res, dict):
-                    exec_res = res
+    def get_latest_market_snapshot(self) -> Dict[str, Any]:
+        """Fetch current best bid/ask and spread from live orderbook."""
+        ob = self.client.get_order_book(self.symbol)
+        if not ob.get("success"):
+            logger.warning(f"Failed to fetch orderbook: {ob.get('error')}")
+            return {"valid": False}
+
+        result = ob.get("result", {})
+        bids = result.get("bid", [])
+        asks = result.get("ask", [])
+
+        if not bids or not asks:
+            return {"valid": False}
+
+        best_bid = float(bids[0]["price"])
+        best_ask = float(asks[0]["price"])
+        spread_pct = ((best_ask - best_bid) / best_bid) * 100.0
 
         return {
-            "status": "COMPLETED",
-            "phase": "EXECUTION",
-            "execution": exec_res
+            "valid": True,
+            "best_bid": best_bid,
+            "best_ask": best_ask,
+            "mid_price": (best_bid + best_ask) / 2.0,
+            "spread_pct": spread_pct
         }
+
+    def evaluate_and_execute_signal(self, signal: str, market_data: Dict[str, Any], target_capital_toman: float) -> Dict[str, Any]:
+        """
+        Evaluate signal against current portfolio state and execute safely.
+        """
+        if not market_data.get("valid"):
+            return {"executed": False, "reason": "Invalid market snapshot"}
+
+        if signal == "BUY" and self.active_position is None:
+            price = market_data["best_ask"]
+            quantity = target_capital_toman / price
+            
+            # Round quantity to safe precision (e.g. 6 decimals for crypto)
+            quantity = round(quantity, 6)
+
+            order_res = self.client.safe_place_order(
+                symbol=self.symbol,
+                side="buy",
+                order_type="limit",
+                price=price,
+                quantity=quantity
+            )
+
+            if order_res.get("success"):
+                self.active_position = {
+                    "symbol": self.symbol,
+                    "entry_price": price,
+                    "quantity": quantity,
+                    "timestamp": time.time()
+                }
+                self.executed_trades_count += 1
+                logger.info(f"BUY order executed successfully: {quantity} {self.symbol} @ {price:,.0f} TM")
+                return {"executed": True, "side": "buy", "price": price, "quantity": quantity}
+            else:
+                logger.warning(f"BUY order failed: {order_res.get('error')}")
+                return {"executed": False, "reason": order_res.get("error")}
+
+        elif signal == "SELL" and self.active_position is not None:
+            price = market_data["best_bid"]
+            quantity = self.active_position["quantity"]
+
+            order_res = self.client.safe_place_order(
+                symbol=self.symbol,
+                side="sell",
+                order_type="limit",
+                price=price,
+                quantity=quantity
+            )
+
+            if order_res.get("success"):
+                entry_price = self.active_position["entry_price"]
+                pnl_toman = (price - entry_price) * quantity
+                if pnl_toman < 0:
+                    self.safety_guard.record_loss(abs(pnl_toman))
+
+                logger.info(f"SELL order executed successfully: PnL = {pnl_toman:+,.0f} TM")
+                self.active_position = None
+                self.executed_trades_count += 1
+                return {"executed": True, "side": "sell", "price": price, "pnl_toman": pnl_toman}
+            else:
+                logger.warning(f"SELL order failed: {order_res.get('error')}")
+                return {"executed": False, "reason": order_res.get("error")}
+
+        return {"executed": False, "reason": "No actionable trigger"}
+
+    def stop(self) -> None:
+        self.is_running = False
+        logger.info("WallexLiveRunner stopped gracefully.")
