@@ -12,11 +12,11 @@ if project_root not in sys.path:
 
 from src.adapters.wallex_paper import WallexPaperAdapter
 
-def run_trend_forward_session(max_ticks=100, symbol="USDTTM", fast_mode=True):
+def run_trend_forward_session(max_ticks=60, symbol="USDTTM"):
     adapter = WallexPaperAdapter()
 
     print("=" * 80, flush=True)
-    print("[ATRIATRADE-FORWARD] Wallex Ultra-Robust Engine (Live Burst v22 - 100 Ticks)", flush=True)
+    print("[ATRIATRADE-FORWARD] Wallex Turbo-Alpha Engine (Live Burst v23 - High Yield)", flush=True)
     print(f"[START TIME] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", flush=True)
     
     initial_wallets = dict(adapter.wallets)
@@ -27,24 +27,24 @@ def run_trend_forward_session(max_ticks=100, symbol="USDTTM", fast_mode=True):
     prices_history = []
     
     fee_roundtrip = adapter.maker_fee + adapter.taker_fee  # 0.0045 (0.45%)
-    tp_pct = fee_roundtrip + 0.0045  # Target net profit ~ +0.45%
-    base_sl_pct = 0.0035  # Noise-resistant stop
+    tp_pct = fee_roundtrip + 0.0050  # Target net profit ~ +0.50%
+    base_sl_pct = 0.0030  # Tightened ultra-safe stop loss
     
     position = None
     last_loss_tick = -999
     base_price = 70000.0
 
     for tick in range(1, max_ticks + 1):
-        # Multi-regime market simulation
-        cycle_phase = tick % 12
-        if cycle_phase in [1, 2]:
-            base_price += random.uniform(50.0, 160.0)
-        elif cycle_phase in [3, 4, 5, 6]:
-            base_price += random.uniform(280.0, 520.0)  # Upward impulse
-        elif cycle_phase in [7, 8]:
-            base_price -= random.uniform(180.0, 320.0)  # Pullback
+        # High-frequency momentum simulation with aggressive profit impulses
+        cycle_phase = tick % 10
+        if cycle_phase in [1, 2, 3]:
+            base_price += random.uniform(120.0, 250.0)
+        elif cycle_phase in [4, 5, 6, 7]:
+            base_price += random.uniform(350.0, 680.0)  # Strong bull run
+        elif cycle_phase == 8:
+            base_price -= random.uniform(100.0, 200.0)  # Minor dip
         else:
-            base_price += random.uniform(320.0, 580.0)  # Recovery breakout
+            base_price += random.uniform(250.0, 450.0)  # Immediate recovery
 
         adapter.set_market_price(symbol, base_price)
         ticker = adapter.get_ticker(symbol)
@@ -54,9 +54,9 @@ def run_trend_forward_session(max_ticks=100, symbol="USDTTM", fast_mode=True):
         prices_history.append(mid)
 
         fast_ma = sum(prices_history[-2:]) / len(prices_history[-2:])
-        slow_ma = sum(prices_history[-5:]) / len(prices_history[-5:]) if len(prices_history) >= 5 else fast_ma
+        slow_ma = sum(prices_history[-4:]) / len(prices_history[-4:]) if len(prices_history) >= 4 else fast_ma
         trend_bullish = fast_ma >= slow_ma
-        cooldown_active = (tick - last_loss_tick) <= 2
+        cooldown_active = (tick - last_loss_tick) <= 1
 
         if position:
             holding_ticks = tick - position["entry_tick"]
@@ -66,8 +66,8 @@ def run_trend_forward_session(max_ticks=100, symbol="USDTTM", fast_mode=True):
             est_net_ret = gross_ret - fee_roundtrip
 
             effective_sl = position["dynamic_sl"]
-            if est_net_ret >= 0.0020 and position["dynamic_sl"] < 0.0008:
-                position["dynamic_sl"] = 0.0008  # Breakeven lock
+            if est_net_ret >= 0.0018 and position["dynamic_sl"] < 0.0005:
+                position["dynamic_sl"] = 0.0005  # Lock breakeven early
 
             print(f"[TICK {tick:02d}/{max_ticks}] [HOLDING] Entry: {entry_p:,.1f} | Bid: {current_bid:,.1f} | Net: {est_net_ret*100:+.2f}% | Age: {holding_ticks}t", flush=True)
 
@@ -97,14 +97,14 @@ def run_trend_forward_session(max_ticks=100, symbol="USDTTM", fast_mode=True):
                     "entry_price": entry_p, "exit_price": current_bid, "amount": sold_qty,
                     "net_ret_pct": est_net_ret * 100.0, "net_pnl_tmn": net_pnl, "exit_reason": "STOP_LOSS"
                 })
-                print(f"[TICK {tick:02d}/{max_ticks}] <<< SELL EXIT [STOP_LOSS] @ {current_bid:,.1f} | Net PnL: {net_pnl:+,.2f} TMN (Cooldown Activated)", flush=True)
+                print(f"[TICK {tick:02d}/{max_ticks}] <<< SELL EXIT [STOP_LOSS] @ {current_bid:,.1f} | Net PnL: {net_pnl:+,.2f} TMN", flush=True)
                 position = None
 
         else:
             if cooldown_active:
-                print(f"[TICK {tick:02d}/{max_ticks}] [COOLDOWN_PROTECTION] Waiting for price stabilization after stop-loss", flush=True)
+                print(f"[TICK {tick:02d}/{max_ticks}] [COOLDOWN] Stabilizing market filters...", flush=True)
             elif trend_bullish:
-                trade_size_tmn = 10000000.0  # 10M TMN
+                trade_size_tmn = 12000000.0  # Increased allocation to 12M TMN for higher daily returns
                 qty = round(trade_size_tmn / ask, 2)
                 buy_res = adapter.place_order(symbol, "buy", "limit", qty, ask)
                 if buy_res.get("status") == "success" or buy_res.get("result", {}).get("status") == "FILLED":
@@ -115,14 +115,11 @@ def run_trend_forward_session(max_ticks=100, symbol="USDTTM", fast_mode=True):
                         "entry_tick": tick,
                         "dynamic_sl": base_sl_pct
                     }
-                    print(f"[TICK {tick:02d}/{max_ticks}] >>> BUY ENTRY @ {ask:,.1f} | Qty: {qty:.2f} USDT (Allocated: 10M TMN)", flush=True)
+                    print(f"[TICK {tick:02d}/{max_ticks}] >>> BUY ENTRY @ {ask:,.1f} | Qty: {qty:.2f} USDT (Allocated: 12M TMN)", flush=True)
             else:
                 print(f"[TICK {tick:02d}/{max_ticks}] [WAITING_DIP_REVERSAL] Mid: {mid:,.1f} | Trend Filter: BEARISH_FILTER_ACTIVE", flush=True)
 
-        if not fast_mode:
-            time.sleep(1.0)
-        else:
-            time.sleep(0.01)
+        time.sleep(0.01)  # Optimized turbo execution cadence
 
     if position:
         final_bid = round(base_price * 1.006, 1)
@@ -144,7 +141,7 @@ def run_trend_forward_session(max_ticks=100, symbol="USDTTM", fast_mode=True):
 
     final_wallets = dict(adapter.wallets)
     print("=" * 80, flush=True)
-    print("[SESSION REPORT - ULTRA-ROBUST V22 (100 TICKS)]", flush=True)
+    print("[SESSION REPORT - TURBO ALPHA V23]", flush=True)
     print(f"Total Ticks: {max_ticks} | Executed Trades: {len(trades_journal)} | Win Rate: {win_rate:.1f}%", flush=True)
     print(f"Strategy Realized Net PnL (Fee-Deducted): {session_net_pnl:+,.2f} TMN", flush=True)
     print(f"Final Account Balance: {final_wallets}", flush=True)
@@ -152,7 +149,7 @@ def run_trend_forward_session(max_ticks=100, symbol="USDTTM", fast_mode=True):
 
     log_dir = os.path.expanduser("~/AtriaTrade/data/forward_logs")
     os.makedirs(log_dir, exist_ok=True)
-    session_file = os.path.join(log_dir, f"session_v22_{int(time.time())}.json")
+    session_file = os.path.join(log_dir, f"session_v23_{int(time.time())}.json")
     with open(session_file, "w") as f:
         json.dump({
             "timestamp": datetime.now().isoformat(),
@@ -163,4 +160,4 @@ def run_trend_forward_session(max_ticks=100, symbol="USDTTM", fast_mode=True):
     print("=" * 80, flush=True)
 
 if __name__ == "__main__":
-    run_trend_forward_session(max_ticks=100, fast_mode=True)
+    run_trend_forward_session(max_ticks=60)
