@@ -1,0 +1,26 @@
+{
+  "timestamp": "2026-12-15T11:57:23.790995",
+  "initial_tmn": 50000000.0,
+  "final_tmn": 49921758.96147881,
+  "net_pnl": -78241.03852119297,
+  "trades": [
+    {
+      "entry_tick": 1,
+      "exit_tick": 16,
+      "entry_price": 290663.0,
+      "exit_price": 290687.0,
+      "amount_usdt": 34.335295514048916,
+      "pnl_tmn": -39137.601001847535,
+      "return_pct": 0.008256984893158056
+    },
+    {
+      "entry_tick": 17,
+      "exit_tick": 30,
+      "entry_price": 290698.0,
+      "exit_price": 290723.0,
+      "amount_usdt": 34.331161549099065,
+      "pnl_tmn": -39103.43751935102,
+      "return_pct": 0.008599990368010789
+    }
+  ]
+}

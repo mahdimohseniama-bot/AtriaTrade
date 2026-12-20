@@ -1,0 +1,47 @@
+{
+  "timestamp": "2026-12-15T13:45:45.014433",
+  "trades": [
+    {
+      "entry_price": 290824.0,
+      "exit_price": 290823.0,
+      "amount": 34.3851,
+      "gross_pnl_pct": -0.0020014336336234622,
+      "net_pnl_tmn": -20034.37535969913,
+      "exit_reason": "TIME_CYCLE_EXIT"
+    },
+    {
+      "entry_price": 290824.0,
+      "exit_price": 290823.0,
+      "amount": 34.3851,
+      "gross_pnl_pct": -0.0020014336336234622,
+      "net_pnl_tmn": -20034.37535969913,
+      "exit_reason": "TIME_CYCLE_EXIT"
+    },
+    {
+      "entry_price": 290824.0,
+      "exit_price": 290823.0,
+      "amount": 34.3851,
+      "gross_pnl_pct": -0.0020014336336234622,
+      "net_pnl_tmn": -20034.37535969913,
+      "exit_reason": "TIME_CYCLE_EXIT"
+    },
+    {
+      "entry_price": 290835.0,
+      "exit_price": 290823.0,
+      "amount": 34.3838,
+      "gross_pnl_pct": -0.002039180067959401,
+      "net_pnl_tmn": -20412.217940401286,
+      "exit_reason": "TIME_CYCLE_EXIT"
+    },
+    {
+      "entry_price": 290824.0,
+      "exit_price": 290823.0,
+      "amount": 34.3851,
+      "gross_pnl_pct": -0.0020014336336234622,
+      "net_pnl_tmn": -20034.37535969913,
+      "exit_reason": "TIME_CYCLE_EXIT"
+    }
+  ],
+  "net_pnl": -100549.7193791978,
+  "win_rate": 0.0
+}

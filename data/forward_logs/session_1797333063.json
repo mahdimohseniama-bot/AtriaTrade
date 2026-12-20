@@ -1,0 +1,86 @@
+{
+  "timestamp": "2026-12-15T14:41:03.928420",
+  "trades": [
+    {
+      "entry_price": 70240.17,
+      "exit_price": 70649.28,
+      "amount": 71.18,
+      "net_ret_pct": 0.382444490097334,
+      "net_pnl_tmn": 19091.938748999593,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 71141.06999999999,
+      "exit_price": 71698.23,
+      "amount": 70.28,
+      "net_ret_pct": 0.5831763002721263,
+      "net_pnl_tmn": 29118.45879600042,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 72192.12,
+      "exit_price": 71947.98,
+      "amount": 69.26,
+      "net_ret_pct": -0.5381809538215521,
+      "net_pnl_tmn": -26892.279726000193,
+      "exit_reason": "STOP_LOSS"
+    },
+    {
+      "entry_price": 71991.92,
+      "exit_price": 71748.18,
+      "amount": 69.45,
+      "net_ret_pct": -0.5385657723811301,
+      "net_pnl_tmn": -26910.49294500072,
+      "exit_reason": "STOP_LOSS"
+    },
+    {
+      "entry_price": 71791.71999999999,
+      "exit_price": 71548.38,
+      "amount": 69.65,
+      "net_ret_pct": -0.5389527371679937,
+      "net_pnl_tmn": -26932.268964999123,
+      "exit_reason": "STOP_LOSS"
+    },
+    {
+      "entry_price": 71591.51999999999,
+      "exit_price": 71348.58,
+      "amount": 69.84,
+      "net_ret_pct": -0.5393418661874868,
+      "net_pnl_tmn": -26949.866183999453,
+      "exit_reason": "STOP_LOSS"
+    },
+    {
+      "entry_price": 71891.81999999999,
+      "exit_price": 72547.38,
+      "amount": 69.55,
+      "net_ret_pct": 0.7118700848024326,
+      "net_pnl_tmn": 35548.45164000079,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 73093.01999999999,
+      "exit_price": 73746.18,
+      "amount": 68.41,
+      "net_ret_pct": 0.6936010579396003,
+      "net_pnl_tmn": 34637.405927999724,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 74294.21999999999,
+      "exit_price": 74649.0,
+      "amount": 67.3,
+      "net_ret_pct": 0.27753378392022077,
+      "net_pnl_tmn": 13852.815294001066,
+      "exit_reason": "SESSION_END_CLOSE"
+    }
+  ],
+  "net_pnl": 24564.16258700211,
+  "win_rate": 55.55555555555556,
+  "final_balances": {
+    "tm": 50024564.162587,
+    "tmn": 50024564.162587,
+    "usdt": 1000.0000000000005,
+    "btc": 0.05,
+    "eth": 0.5
+  }
+}

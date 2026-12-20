@@ -1,0 +1,22 @@
+{
+  "timestamp": "2026-12-15T14:12:57.681842",
+  "trades": [
+    {
+      "entry_price": 291849.0,
+      "exit_price": 71448.5,
+      "amount": 17.13,
+      "net_ret_pct": -75.71867575355749,
+      "net_pnl_tmn": -3781683.8511750004,
+      "exit_reason": "SESSION_END_CLOSE"
+    }
+  ],
+  "net_pnl": -3781683.8511750004,
+  "win_rate": 0.0,
+  "final_balances": {
+    "tm": 46218316.148825005,
+    "tmn": 46218316.148825005,
+    "usdt": 1000.0,
+    "btc": 0.05,
+    "eth": 0.5
+  }
+}

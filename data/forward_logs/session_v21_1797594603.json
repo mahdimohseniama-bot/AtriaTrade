@@ -1,0 +1,118 @@
+{
+  "timestamp": "2026-12-18T15:20:03.032851",
+  "trades": [
+    {
+      "entry_price": 70228.34818999999,
+      "exit_price": 70779.14001,
+      "amount": 142.39,
+      "net_ret_pct": 0.5842870211184064,
+      "net_pnl_tmn": 58349.191005002715,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 71308.34710999999,
+      "exit_price": 71053.88498999999,
+      "amount": 140.24,
+      "net_ret_pct": -0.5568475926211895,
+      "net_pnl_tmn": -55650.64713850287,
+      "exit_reason": "STOP_LOSS"
+    },
+    {
+      "entry_price": 71940.50863999999,
+      "exit_price": 72478.68876,
+      "amount": 139.0,
+      "net_ret_pct": 0.5480905128057199,
+      "net_pnl_tmn": 54732.76824140363,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 72955.74286,
+      "exit_price": 73617.97833,
+      "amount": 137.07,
+      "net_ret_pct": 0.7077221943594086,
+      "net_pnl_tmn": 70681.75590938577,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 73504.19075999998,
+      "exit_price": 73087.40943,
+      "amount": 136.05,
+      "net_ret_pct": -0.7670170988764771,
+      "net_pnl_tmn": -76646.8871523465,
+      "exit_reason": "STOP_LOSS"
+    },
+    {
+      "entry_price": 74120.72667999998,
+      "exit_price": 75036.87801,
+      "amount": 134.92,
+      "net_ret_pct": 1.0360258338471307,
+      "net_pnl_tmn": 103482.79341882915,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 75603.53800999999,
+      "exit_price": 76250.71295999999,
+      "amount": 132.27,
+      "net_ret_pct": 0.6560114606202683,
+      "net_pnl_tmn": 65516.06886069756,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 76757.59091,
+      "exit_price": 77367.03551999999,
+      "amount": 130.28,
+      "net_ret_pct": 0.59398610974461,
+      "net_pnl_tmn": 59319.08745949861,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 77941.08321999999,
+      "exit_price": 78715.32587999999,
+      "amount": 128.3,
+      "net_ret_pct": 0.7933691296213982,
+      "net_pnl_tmn": 79236.31599047035,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 79468.59921,
+      "exit_price": 80327.24235,
+      "amount": 125.84,
+      "net_ret_pct": 0.8804810309176206,
+      "net_pnl_tmn": 87942.94403569034,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 80835.09433999998,
+      "exit_price": 80517.07233,
+      "amount": 123.71,
+      "net_ret_pct": -0.5934207197957309,
+      "net_pnl_tmn": -59303.37939584406,
+      "exit_reason": "STOP_LOSS"
+    },
+    {
+      "entry_price": 80498.94853,
+      "exit_price": 81279.85878,
+      "amount": 124.23,
+      "net_ret_pct": 0.7700875157505624,
+      "net_pnl_tmn": 76914.6991253785,
+      "exit_reason": "TAKE_PROFIT"
+    },
+    {
+      "entry_price": 81893.77196,
+      "exit_price": 82302.8,
+      "amount": 122.11,
+      "net_ret_pct": 0.29946171755257456,
+      "net_pnl_tmn": 29896.37056236447,
+      "exit_reason": "SESSION_END_CLOSE"
+    }
+  ],
+  "net_pnl": 494471.08092202764,
+  "win_rate": 76.92307692307693,
+  "final_balances": {
+    "tm": 50494471.08092204,
+    "tmn": 50494471.08092204,
+    "usdt": 999.9999999999997,
+    "btc": 0.05,
+    "eth": 0.5
+  }
+}

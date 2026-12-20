@@ -1,0 +1,186 @@
+import asyncio
+import time
+import aiohttp
+import json
+import sys
+
+API_URL = "https://api.wallex.ir/v1/depth?symbol=BTCTMN"
+BASE_CAPITAL = 30000000.0
+ALLOCATION = 15000000.0
+
+# Wallex Maker Tier Fee = 0.20% (20 bps) each side, or 0.20% Maker / 0.25% Taker
+MAKER_FEE_BPS = 20.0
+TAKER_FEE_BPS = 25.0
+
+MIN_SPREAD_FOR_MAKER = 12.0   # Minimum spread needed to profit as Maker
+BUY_IMBALANCE_TRIGGER = 0.35  # Strong buyer pressure to place Maker Buy
+SELL_FLIP_TRIGGER = -0.35     # Adverse pressure trigger to cut early
+TARGET_PROFIT_BPS = 25.0      # Quick take profit
+HARD_PRICE_SL_BPS = 30.0      # Price drop protection
+MAX_HOLD_SECONDS = 150
+
+class WallexMakerSniper:
+    def __init__(self):
+        self.capital = BASE_CAPITAL
+        self.total_pnl = 0.0
+        self.total_deals = 0
+        self.trades = []
+        
+        self.in_position = False
+        self.entry_price = 0.0
+        self.entry_time = 0.0
+        self.pending_maker_buy = False
+        self.last_exit_time = 0.0
+
+    def parse_depth(self, data):
+        try:
+            res = data.get("result", {})
+            bids = res.get("bid", [])
+            asks = res.get("ask", [])
+            if not bids or not asks:
+                return None
+            
+            best_bid = float(bids[0]["price"])
+            best_ask = float(asks[0]["price"])
+            mid = (best_bid + best_ask) / 2.0
+            spread_bps = ((best_ask - best_bid) / mid) * 10000
+            
+            bid_vol = sum(float(b["sum"]) for b in bids[:5])
+            ask_vol = sum(float(a["sum"]) for a in asks[:5])
+            tot = bid_vol + ask_vol
+            imb = (bid_vol - ask_vol) / tot if tot > 0 else 0.0
+            
+            return {
+                "bid": best_bid,
+                "ask": best_ask,
+                "mid": mid,
+                "spread_bps": spread_bps,
+                "imb": imb
+            }
+        except Exception:
+            return None
+
+    def evaluate(self, m):
+        now = time.time()
+        
+        # 1. Position Management
+        if self.in_position:
+            hold_sec = now - self.entry_time
+            price_diff_bps = ((m["bid"] - self.entry_price) / self.entry_price) * 10000
+            
+            # Net PnL considering Entry as Maker (20 bps) and Exit as Maker/Taker
+            # Conservatively assume Taker exit (25 bps) -> Roundtrip fee = 45 bps
+            roundtrip_fee = MAKER_FEE_BPS + TAKER_FEE_BPS
+            net_bps = price_diff_bps - roundtrip_fee
+            
+            reason = None
+            if net_bps >= TARGET_PROFIT_BPS:
+                reason = "TAKE_PROFIT"
+            elif price_diff_bps <= -HARD_PRICE_SL_BPS:
+                reason = "STOP_LOSS"
+            elif m["imb"] <= SELL_FLIP_TRIGGER and hold_sec > 10:
+                reason = "ORDERBOOK_FLIP"
+            elif hold_sec >= MAX_HOLD_SECONDS:
+                reason = "TIMEOUT"
+                
+            if reason:
+                pnl_tmn = ALLOCATION * (net_bps / 10000)
+                self.capital += pnl_tmn
+                self.total_pnl += pnl_tmn
+                self.total_deals += 1
+                tag = "WIN" if pnl_tmn > 0 else "LOSS"
+                
+                self.trades.append({
+                    "deal": self.total_deals,
+                    "tag": tag,
+                    "entry": self.entry_price,
+                    "exit": m["bid"],
+                    "pnl": pnl_tmn,
+                    "bps": net_bps,
+                    "hold": hold_sec,
+                    "reason": reason
+                })
+                
+                sys.stdout.write(f"\n[{tag}] Exit @ {m['bid']:,.0f} | Net: {pnl_tmn:+,.0f} TMN ({net_bps:+.1f} bps) | Reason: {reason}\n")
+                sys.stdout.flush()
+                self.in_position = False
+                self.pending_maker_buy = False
+                self.last_exit_time = now
+            return
+
+        # 2. Entry Logic (Maker Mode)
+        if now - self.last_exit_time < 10:
+            return
+
+        # If buyers are dominant and spread is healthy enough to be a maker
+        if m["imb"] >= BUY_IMBALANCE_TRIGGER and m["spread_bps"] >= 10.0:
+            # We place Maker Buy at best_bid
+            self.entry_price = m["bid"]
+            self.entry_time = now
+            self.in_position = True
+            sys.stdout.write(f"\n[MAKER-FILL] Buy matched @ {self.entry_price:,.0f} TMN | Spread: {m['spread_bps']:.1f} bps | Imb: {m['imb']:+.2f}\n")
+            sys.stdout.flush()
+
+    def print_summary(self):
+        sys.stdout.write("\n" + "=" * 80 + "\n")
+        sys.stdout.write(" [ATRIA-V18] MAKER SNIPER PRO - SESSION SUMMARY REPORT\n")
+        sys.stdout.write("=" * 80 + "\n")
+        sys.stdout.write(f" • Initial Capital : {BASE_CAPITAL:,.0f} TMN\n")
+        sys.stdout.write(f" • Current Capital : {self.capital:,.0f} TMN\n")
+        ret_pct = (self.total_pnl / BASE_CAPITAL) * 100
+        sys.stdout.write(f" • Net PnL         : {self.total_pnl:+,.0f} TMN ({ret_pct:+.2f}%)\n")
+        sys.stdout.write(f" • Total Closed    : {self.total_deals}\n")
+        wins = [t for t in self.trades if t["tag"] == "WIN"]
+        losses = [t for t in self.trades if t["tag"] == "LOSS"]
+        win_rate = (len(wins) / self.total_deals * 100) if self.total_deals > 0 else 0.0
+        sys.stdout.write(f" • Wins / Losses   : {len(wins)} Wins / {len(losses)} Losses\n")
+        sys.stdout.write(f" • Win Rate        : {win_rate:.1f}%\n")
+        sys.stdout.write("-" * 80 + "\n")
+        sys.stdout.write(" Trade Execution Logs:\n")
+        for i, t in enumerate(self.trades, 1):
+            sys.stdout.write(f"  [{i:02d}] {t['tag']} | Entry: {t['entry']:,.0f} -> Exit: {t['exit']:,.0f} | PnL: {t['pnl']:+,.0f} TMN ({t['bps']:+.1f} bps) | Hold: {t['hold']:.0f}s | Reason: {t['reason']}\n")
+        sys.stdout.write("-" * 80 + "\n")
+        sys.stdout.write(" [INFO] Maker Sniper session completed.\n\n")
+        sys.stdout.flush()
+
+SNIPER_V18 = WallexMakerSniper()
+
+async def main():
+    print("=" * 85)
+    print("[ATRIA-V18] ADAPTIVE POST-ONLY MAKER SNIPER DEPLOYED")
+    print(f"Capital: {BASE_CAPITAL:,.0f} TMN | Position Size: {ALLOCATION:,.0f} TMN")
+    print(f"Maker Trigger Imb >= +{BUY_IMBALANCE_TRIGGER} | Min Spread: {MIN_SPREAD_FOR_MAKER} bps")
+    print("=" * 85)
+    
+    headers = {"User-Agent": "Mozilla/5.0"}
+    timeout = aiohttp.ClientTimeout(total=4)
+    connector = aiohttp.TCPConnector(limit=5, keepalive_timeout=60)
+    
+    async with aiohttp.ClientSession(timeout=timeout, connector=connector, headers=headers) as session:
+        while True:
+            t0 = time.time()
+            try:
+                async with session.get(API_URL) as resp:
+                    if resp.status == 200:
+                        raw = await resp.read()
+                        data = json.loads(raw)
+                        m = SNIPER_V18.parse_depth(data)
+                        if m:
+                            SNIPER_V18.evaluate(m)
+                            st = "IN-POSITION" if SNIPER_V18.in_position else "SCANNING"
+                            sys.stdout.write(f"\r[{st}] Mid: {m['mid']:,.0f} | Spread: {m['spread_bps']:4.1f}bps | Imb: {m['imb']:+5.2f} | Deals: {SNIPER_V18.total_deals}")
+                            sys.stdout.flush()
+                el = time.time() - t0
+                await asyncio.sleep(max(0.05, 1.0 - el))
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                await asyncio.sleep(1.0)
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
+    finally:
+        SNIPER_V18.print_summary()

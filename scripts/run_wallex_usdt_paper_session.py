@@ -74,7 +74,6 @@ def print_performance_summary():
     gross_loss = abs(sum(t['pnl'] for t in losses))
     net_realized_pnl = gross_profit - gross_loss
 
-    # If position is still open at shutdown
     unrealized_now = 0.0
     if in_pos and last_bid > 0:
         unrealized_now = pos_qty * (last_bid - entry_price)
@@ -109,7 +108,6 @@ try:
         last_bid = bid
         spread = ask - bid
 
-        # Equity Tracking
         unrealized = pos_qty * (bid - entry_price) if in_pos else 0.0
         current_equity = capital + unrealized
         if current_equity > peak_capital:
@@ -122,7 +120,6 @@ try:
             if spread >= MIN_SPREAD_ENTRY or tick % 3 == 0:
                 print(f"[{tick:04d}] {now_str} | Bid: {bid:,.0f} ({b_qty:,.0f}U) | Ask: {ask:,.0f} ({a_qty:,.0f}U) | Sprd: {spread:,.0f}T | Scanning...")
 
-            # ENTRY: Spread valid AND strong bid queue
             if spread >= MIN_SPREAD_ENTRY and b_qty >= (a_qty * 0.8):
                 entry_price = bid
                 target_price = ask
@@ -137,10 +134,8 @@ try:
             elapsed = int(time.time() - entry_time)
             unrealized_pnl = pos_qty * (bid - entry_price)
 
-            # DYNAMIC TRAILING PROFIT LOGIC:
             if bid > highest_bid_seen:
                 highest_bid_seen = bid
-                # If price reached >= 50% of the target spread, lock in breakeven + 2 Tomans
                 halfway = entry_price + ((target_price - entry_price) * 0.5)
                 if bid >= halfway and active_stop_price < entry_price + 2.0:
                     active_stop_price = entry_price + 2.0
@@ -148,7 +143,6 @@ try:
 
             print(f"[{tick:04d}] {now_str} | IN_POS | Bid: {bid:,.0f} | Target: {target_price:,.0f} | TrailStop: {active_stop_price:,.0f} | Upnl: {unrealized_pnl:+,.1f}T | Age: {elapsed}s")
 
-            # 1. TAKE PROFIT REACHED
             if bid >= target_price:
                 closed_pnl = pos_qty * (bid - entry_price)
                 capital += closed_pnl
@@ -158,7 +152,6 @@ try:
                 with open(csv_path, "a") as f:
                     f.write(f"{datetime.now().isoformat()},TP,{entry_price},{bid},{pos_qty:.4f},{closed_pnl:.2f},{elapsed},{capital:.2f}\n")
 
-            # 2. TRAILING STOP TRIGGERED
             elif bid <= active_stop_price:
                 closed_pnl = pos_qty * (bid - entry_price)
                 capital += closed_pnl
@@ -169,7 +162,6 @@ try:
                 with open(csv_path, "a") as f:
                     f.write(f"{datetime.now().isoformat()},{outcome_type},{entry_price},{bid},{pos_qty:.4f},{closed_pnl:.2f},{elapsed},{capital:.2f}\n")
 
-            # 3. MAX TIME EXCEEDED
             elif elapsed >= MAX_HOLD_SECONDS:
                 closed_pnl = unrealized_pnl
                 capital += closed_pnl
