@@ -1,0 +1,2 @@
+timestamp,type,entry,exit,qty,gross_pnl,fees,net_pnl,duration,capital
+2026-12-21T23:34:15.512546,TIMEOUT,290280.0,290101.0,10.3348,-1870.60,5998.13,-7868.73,605,11992131.27
